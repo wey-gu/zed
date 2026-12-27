@@ -4,6 +4,7 @@ exclude = [
     "con-snapshot/gpui-pre",
     "con-snapshot/gpui-pre-apple",
     "con-snapshot/gpui-pre-macos",
+    "con-snapshot/gpui-pre-windows",
 ]
 members = [
     "crates/acp_thread",
