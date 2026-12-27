@@ -1,3 +1,4 @@
+// Modified for con: experimental Windows D3D11 scene surfaces.
 // todo("windows"): remove
 #![cfg_attr(windows, allow(dead_code))]
 
@@ -771,6 +772,12 @@ pub struct PaintSurface {
     pub content_mask: ContentMask<ScaledPixels>,
     #[cfg(target_os = "macos")]
     pub image_buffer: core_video::pixel_buffer::CVPixelBuffer,
+    #[cfg(target_os = "windows")]
+    pub texture: D3d11Surface,
+    #[cfg(target_os = "windows")]
+    pub opacity: f32,
+    #[cfg(target_os = "windows")]
+    pub corner_radii: Corners<ScaledPixels>,
 }
 
 impl From<PaintSurface> for Primitive {
@@ -944,6 +951,91 @@ impl PathVertex<Pixels> {
             xy_position: self.xy_position.scale(factor),
             st_position: self.st_position,
             content_mask: self.content_mask.scale(factor),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub use d3d11_surface::D3d11Surface;
+
+#[cfg(target_os = "windows")]
+mod d3d11_surface {
+    use super::*;
+    use crate::DevicePixels;
+    use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM};
+
+    /// Immutable, straight-alpha BGRA frame. Keep the texture contents stable
+    /// while a scene or replay cache can still reference this view.
+    #[derive(Clone, Debug)]
+    pub struct D3d11Surface {
+        view: ID3D11ShaderResourceView,
+        size: Size<DevicePixels>,
+        owner: ID3D11Device,
+    }
+
+    impl D3d11Surface {
+        /// Validate once per texture allocation. No CPU map or staging texture.
+        pub fn new(texture: &ID3D11Texture2D) -> Option<Self> {
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            // SAFETY: the COM reference is live and desc is writable.
+            unsafe { texture.GetDesc(&mut desc) };
+            if !Self::compatible(&desc) || desc.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 == 0
+            {
+                return None;
+            }
+            // SAFETY: use the resource's own device and default typed view.
+            let owner = unsafe { texture.GetDevice() }.ok()?;
+            let mut view = None;
+            unsafe { owner.CreateShaderResourceView(texture, None, Some(&mut view)) }.ok()?;
+            Some(Self {
+                view: view?,
+                owner,
+                size: crate::size(
+                    DevicePixels(desc.Width as i32),
+                    DevicePixels(desc.Height as i32),
+                ),
+            })
+        }
+
+        /// Snapshot an opened producer texture into private GPU storage.
+        /// Call on the render thread while holding the producer's read lease.
+        /// The caller may release the lease after this returns. Replayed scenes
+        /// never sample the producer's next frame.
+        pub fn snapshot(device: &ID3D11Device, source: &ID3D11Texture2D) -> Option<Self> {
+            // SAFETY: the input is a live COM reference. CopyResource below
+            // uses distinct same-device resources of identical size and format.
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            unsafe { source.GetDesc(&mut desc) };
+            if unsafe { source.GetDevice() }.ok()?.ne(device) || !Self::compatible(&desc) {
+                return None;
+            }
+            desc.MiscFlags = 0;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE.0 as u32;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.CPUAccessFlags = 0;
+            let mut destination = None;
+            unsafe { device.CreateTexture2D(&desc, None, Some(&mut destination)) }.ok()?;
+            let destination = destination?;
+            let ctx = unsafe { device.GetImmediateContext() }.ok()?;
+            unsafe { ctx.CopyResource(&destination, source) };
+            Self::new(&destination)
+        }
+
+        fn compatible(desc: &D3D11_TEXTURE2D_DESC) -> bool {
+            desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM
+                && desc.SampleDesc.Count == 1
+                && desc.ArraySize == 1
+                && desc.MipLevels == 1
+        }
+
+        /// Return the view only on its original device, including after reset.
+        pub fn view_on(&self, device: &ID3D11Device) -> Option<&ID3D11ShaderResourceView> {
+            (device == &self.owner).then_some(&self.view)
+        }
+
+        /// Physical dimensions of the full texture.
+        pub fn size(&self) -> Size<DevicePixels> {
+            self.size
         }
     }
 }

@@ -1,3 +1,4 @@
+// Modified for con: experimental Windows D3D11 scene surfaces.
 // Modified for Con: opt-in native-surface presentation synchronization.
 mod app_menu;
 mod keyboard;
@@ -1035,6 +1036,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     fn set_client_inset(&self, _inset: Pixels) {}
     fn gpu_specs(&self) -> Option<GpuSpecs>;
+
+    #[cfg(target_os = "windows")]
+    fn d3d11_device(&self) -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
+        None
+    }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);
 

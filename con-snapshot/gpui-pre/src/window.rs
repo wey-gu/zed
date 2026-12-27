@@ -1,3 +1,4 @@
+// Modified for con: experimental Windows D3D11 scene surfaces.
 // Modified for Con: opt-in native-surface presentation synchronization.
 #[cfg(feature = "profiler")]
 use crate::DebugFrameOverlayMode;
@@ -4995,6 +4996,47 @@ impl Window {
             content_mask,
             image_buffer,
         });
+    }
+
+    /// Experimental Windows texture producer device. None during recovery.
+    #[cfg(target_os = "windows")]
+    pub fn d3d11_device(&self) -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
+        self.platform_window.d3d11_device()
+    }
+
+    /// Queue an exact-size surface. On rejection paint the normal image instead.
+    #[cfg(target_os = "windows")]
+    #[must_use]
+    pub fn paint_d3d11_surface(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        radii: Corners<Pixels>,
+        texture: &crate::D3d11Surface,
+    ) -> bool {
+        self.invalidator.debug_assert_paint();
+        let Some(device) = self.d3d11_device() else {
+            return false;
+        };
+        let snapped = self.snap_bounds(bounds);
+        let size = texture.size();
+        if texture.view_on(&device).is_none()
+            || snapped.size.width.0 != size.width.0 as f32
+            || snapped.size.height.0 != size.height.0 as f32
+        {
+            return false;
+        }
+        let surface = crate::PaintSurface {
+            order: 0,
+            bounds: snapped,
+            content_mask: self.snapped_content_mask(),
+            texture: texture.clone(),
+            opacity: self.element_opacity(),
+            corner_radii: radii
+                .clamp_radii_for_quad_size(bounds.size)
+                .scale(self.scale_factor()),
+        };
+        self.next_frame.scene.insert_primitive(surface);
+        true
     }
 
     /// Removes an image from the sprite atlas.

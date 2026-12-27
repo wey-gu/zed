@@ -1,3 +1,4 @@
+// Modified for con: experimental Windows D3D11 scene surfaces.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use std::{
@@ -1048,6 +1049,10 @@ impl PlatformWindow for WindowsWindow {
 
     fn get_raw_handle(&self) -> HWND {
         self.0.hwnd
+    }
+
+    fn d3d11_device(&self) -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
+        self.state.renderer.try_borrow().ok()?.surface_device()
     }
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {

@@ -1,3 +1,5 @@
+> Experimental branch only. The additional Windows package and core changes are documented in [Windows D3D11 scene experiment](WINDOWS-SURFACE-PROBE.md). The original snapshot notes below describe the base revision.
+
 # Con's temporary native-presentation compatibility snapshot
 
 These three packages are copies of the published `gpui-pre` 0.3.7 packages,

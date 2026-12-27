@@ -48,6 +48,7 @@ path = "src/gpui_windows.rs"
 doctest = false
 
 [dependencies.gpui]
+path = "../gpui-pre"
 version = "=0.3.7"
 default-features = false
 package = "gpui-pre"

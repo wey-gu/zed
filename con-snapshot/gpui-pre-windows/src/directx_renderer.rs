@@ -1,3 +1,4 @@
+// Modified for con: experimental Windows D3D11 scene surfaces.
 use std::{
     slice,
     sync::{Arc, OnceLock},
@@ -92,6 +93,7 @@ struct DirectXRenderPipelines {
     mono_sprites: PipelineState<MonochromeSprite>,
     subpixel_sprites: PipelineState<SubpixelSprite>,
     poly_sprites: PipelineState<PolychromeSprite>,
+    surfaces: Option<PipelineState<PolychromeSprite>>,
 }
 
 struct DirectXGlobalElements {
@@ -814,10 +816,20 @@ impl DirectXRenderer {
     }
 
     fn draw_surfaces(&mut self, surfaces: &[PaintSurface]) -> Result<()> {
-        if surfaces.is_empty() {
-            return Ok(());
+        let devices = self.devices.as_ref().context("devices missing")?;
+        self.pipelines.draw_external(
+            &devices.device,
+            &devices.device_context,
+            &self.globals,
+            surfaces,
+        )
+    }
+
+    pub(crate) fn surface_device(&self) -> Option<ID3D11Device> {
+        if self.skip_draws {
+            return None;
         }
-        Ok(())
+        Some(self.devices.as_ref()?.device.clone())
     }
 
     pub(crate) fn gpu_specs(&self) -> Result<GpuSpecs> {
@@ -940,6 +952,67 @@ impl DirectXResources {
 }
 
 impl DirectXRenderPipelines {
+    fn draw_external(
+        &mut self,
+        device: &ID3D11Device,
+        ctx: &ID3D11DeviceContext,
+        globals: &DirectXGlobalElements,
+        surfaces: &[PaintSurface],
+    ) -> Result<()> {
+        // Never overwrite the instance buffer for later atlas sprite batches.
+        for surface in surfaces {
+            let Some(view) = surface.texture.view_on(device) else {
+                continue;
+            };
+            if self.surfaces.is_none() {
+                self.surfaces = Some(PipelineState::new(
+                    device,
+                    "external_bgra",
+                    ShaderModule::PolychromeSprite,
+                    1,
+                    create_blend_state(device)?,
+                )?);
+            }
+            let pipeline = self.surfaces.as_mut().unwrap();
+            let sprite = PolychromeSprite {
+                order: surface.order,
+                pad: 0,
+                grayscale: false.into(),
+                opacity: surface.opacity,
+                bounds: surface.bounds,
+                content_mask: surface.content_mask,
+                corner_radii: surface.corner_radii,
+                tile: AtlasTile {
+                    texture_id: AtlasTextureId {
+                        index: 0,
+                        kind: AtlasTextureKind::Polychrome,
+                    },
+                    tile_id: TileId(0),
+                    padding: 0,
+                    bounds: Bounds::new(Point::default(), surface.texture.size()),
+                },
+            };
+            pipeline.update_buffer(device, ctx, &[sprite])?;
+            pipeline.draw_range_with_texture(
+                ctx,
+                &[Some(view.clone())],
+                globals
+                    .batch_params_buffer
+                    .as_ref()
+                    .context("missing batch buffer")?,
+                slice::from_ref(&globals.sampler),
+                0,
+                1,
+            )?;
+            // Release both bindings before the producer reuses its render target.
+            unsafe {
+                ctx.VSSetShaderResources(0, Some(&[None]));
+                ctx.PSSetShaderResources(0, Some(&[None]));
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         let shadow_pipeline = PipelineState::new(
             device,
@@ -1007,6 +1080,7 @@ impl DirectXRenderPipelines {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
+            surfaces: None,
         })
     }
 }
@@ -2068,3 +2142,7 @@ mod dxgi {
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "surface_probe.rs"]
+mod surface_probe;
